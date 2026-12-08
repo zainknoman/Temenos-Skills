@@ -699,7 +699,7 @@ ANALYSIS — MY.PKG.GET.ACCOUNT.DETAILS
                If MY.PROJECT has an initialise routine, the Record.Read call
                will fail with no T24 company context on the first invocation.
 
-    [WARNING]  Missing $USING EB.API — standard base import for all CBI functions.
+    [WARNING]  Missing $USING EB.API — standard base import for all project functions.
 
   Suggested fixes:
     Replace:  RETURN

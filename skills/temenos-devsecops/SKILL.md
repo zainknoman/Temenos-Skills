@@ -43,6 +43,6 @@ python pipeline/query_docs.py "<question>" --topic TAFJ-DevSecOps -n 5
 `TAFJ_HOME/samples/basic/` contains real, minimal Infobasic samples worth
 using as a sanity-check baseline before debugging a more complex routine:
 `HELLO` / `HELLO.FAILURE` / `HELLO.GR0`, `LOGGER.b`, `MAIN.PRG.b`,
-`TEST.SUB.b`, `TEST.SUB1.b`, plus a `CBI/` subfolder. If a developer's
+`TEST.SUB.b`, `TEST.SUB1.b`, plus a project subfolder. If a developer's
 compile/runtime setup is suspect, compiling and running `HELLO` first isolates
 tooling problems from routine-logic problems.

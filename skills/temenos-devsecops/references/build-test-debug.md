@@ -51,7 +51,7 @@ of business-logic test cases.
 ## Sample code baseline
 
 `TAFJ_HOME/samples/basic/`: `HELLO`, `HELLO.FAILURE`, `HELLO.GR0`,
-`LOGGER.b`, `MAIN.PRG.b`, `TEST.SUB.b`, `TEST.SUB1.b`, and a `CBI/`
+`LOGGER.b`, `MAIN.PRG.b`, `TEST.SUB.b`, `TEST.SUB1.b`, and a project
 subfolder — real, minimal, known-good Infobasic. Useful as a first
 compile/run smoke test when diagnosing whether a build problem is
 environmental (JDK, classpath, compiler launcher) versus specific to a
