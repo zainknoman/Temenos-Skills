@@ -66,9 +66,9 @@ Temenos Packager is module **Temenos Packager**, product code **TMNPACK**, avail
 | `dsf-p2repo-*.zip` | Eclipse/Design Studio plugin update site, for IDE mode |
 | `dsf-encryption-tool.zip` | Password encryption (`encrypt.bat` / `encrypt.sh <password>`) (P2 s.10-12) |
 
-**R25 fact:** `C:\R25` deploys `dsf-iris.war` and `dsf-transact.war` only. No `dsf-uxp.war` or
-`irf-t24catalog-services.war` is in that deployments folder, so the Workbench web mode is not
-installed there.
+**R25 fact:** `C:\R25` deploys `dsf-iris.war`, `dsf-transact.war` and the Workbench web UI as
+`dsf-uxp-ee8.war` (the Jakarta EE build of `dsf-uxp.war`), all marked `.deployed` in
+`jboss-eap-8.1/standalone/deployments`. `irf-t24catalog-services.war` is not there.
 
 **Health check** (P1 s.7, P2 s.26-29):
 

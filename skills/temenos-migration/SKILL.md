@@ -61,7 +61,7 @@ Full detail is in [temenos-packager.md](references/temenos-packager.md). Before 
 - **Three different things are called "package".** A TAFJ patch (`Patch.xml`), a GIT/RTC change set,
   and a Temenos Packager data or code package. Ask which one when it is unclear.
 - **Check what is installed.** `C:\R25` runs Packager 25.0.2 (`dsf-iris.war`, `dsf-transact.war`)
-  but has no Workbench web UI (`dsf-uxp.war`). Offer API, CLI or IDE steps there.
+  and deploys the Workbench web UI as `dsf-uxp-ee8.war`, so all four modes (Workbench, API, CLI, IDE) are available there.
 - **Never deploy from Workbench in PROD.** Use the dsf-iris API or Maven CLI. Prefer no-transaction
   mode. Pass `transactionMode` explicitly, because the course gives different defaults for API and CLI.
 - **One record, one package.** Deployment fails when a record already came from another package.
