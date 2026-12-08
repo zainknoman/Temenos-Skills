@@ -46,7 +46,7 @@ The DE pipeline has three layers:
 
 1. **Handoff Routines** (`<PKG>.DE.*.DETAILS`) — called by T24 at transaction authorisation; populate `Array.5` and call `DE.API.ApplicationHandoff`.
 2. **Event Mapping Table** (`<PKG>.DE.EVENT.MAPPING` + `<PKG>.DE.EVENT.MAPPING.FIELDS`) — maps a transaction type code to one or more `DE.MAPPING` keys, category filters, doc codes, user refs, and param codes.
-3. **Document Data Routines** (`<PKG>.GET.ACCxx.*` / `<PKG>.GET.ISSxx.*`) — REST FUNCTION endpoints called by Docupilot after DE fires; read live/history records and return a typed `outRecord`.
+3. **Document Data Routines** (`<PKG>.GET.<DOC><NN>.*`) — REST FUNCTION endpoints called by Docupilot after DE fires; read live/history records and return a typed `outRecord`.
 
 Supporting infrastructure:
 - `<PKG>.DE.PRINT.INTERFACE` — DE delivery carrier; invokes Docupilot Java client.
@@ -80,7 +80,7 @@ Read [de-code-patterns.md](references/de-code-patterns.md) first, then follow th
 
 Read [de-code-patterns.md](references/de-code-patterns.md) (section "Document Data FUNCTION") first.
 
-1. Name: `<PKG>.GET.<CATEGORY><NN>.<DESCRIPTIVE>` (e.g., `<PKG>.GET.ACC17.ACCTRANSFER`).
+1. Name: `<PKG>.GET.<CATEGORY><NN>.<DESCRIPTIVE>` (e.g., `<PKG>.GET.ADV02.ACCTRANSFER`).
 2. Signature: `FUNCTION <PKG>.GET.<X>(transactionId)` — single IN parameter.
 3. Initialisation guard: always call `<PKG>.LocalDevelopments.initialise<PackageName>()` if `getinitialised() NE 'Y'`.
 4. Read live record first; fall back to history with `;1` suffix.
@@ -94,9 +94,11 @@ Check against these standards:
 - `DR` side uses positions 1,2,3,4,6,8,10,12,14,16,18,20,22-30; `CR` side uses 1,2,3,5,7,9,11,13,15,17,19,20,21-30.
 - `DeliveryOutref` multi-value append uses `<1,-1>` idiom.
 - Amount strip: `amountDebited[4,LEN(amountDebited)]` removes 3-char CCY prefix.
-- Date format: `YYYY-MM-DD HH:MM` assembled from `OCONV(DATE(),'D4-')` + `dateTime[7,2]`/`[9,2]`.
+- Date format: `YYYY-MM-DD HH:MM` built from the record's `DATE.TIME<1,1>` (`YYMMDDHHMM`), never from `DATE()`/`TIME()` — see de-code-patterns.md "DateTime Formatting".
 - Language guard: `'1'` = English, `'2'` = Arabic — always set currency name display accordingly.
-- Category filter: `INDEX(DrCategory,debitAccountCategory,1)` — correct pattern.
+- Category filter: exact match with `LOCATE` (`INDEX` is a substring test: `1001` matches `10001`); TELLER till side needs category `10001`.
+- TT document routines: cash paid out is in `DENOMINATION`/`UNIT`, not `DR.DENOM`/`DR.UNIT` (de-code-patterns.md §9).
+- Handoff `ErrorMsg`/`VKey` are logged, not `CRT`-ed; no customer on a side → company/language defaulted (de-code-patterns.md §2).
 - Error propagation: `errorResponse = 'STOP-':errorMessage` in print interface.
 
 ## Answering Setup Questions
@@ -110,3 +112,10 @@ Check against these standards:
 - **EB.API records** — see [de-applications.md](references/de-applications.md).
 - **`<PKG>.GATEWAY.PARAM`** — record id `DOCUPILOT`; fields: `<Pkg>HUsername`, `<Pkg>HPassword`, `<Pkg>HEndpointUrl`, `<Pkg>HTokenUrl`.
 - **F.DE.O.HANDOFF row structure** — see [de-arrays.md](references/de-arrays.md) section "F.DE.O.HANDOFF Row Structure".
+- **Custom carrier wiring (DE.CARRIER GENERIC → DE.INTERFACE → routine), its `BNK/<CARRIER>.OUT` service** — [de-workflows.md](references/de-workflows.md) §1, §10.
+- **DE not firing / VERSION.CONTROL auth routine / `EXC.INC.RTN`; shared transaction codes** — [de-workflows.md](references/de-workflows.md) §3a.
+- **DE.MESSAGE.GROUP / DE.CUSTOMER.PREFERENCES — needed or not** — [de-workflows.md](references/de-workflows.md) §11.
+- **Java client jar, `tShow -j`, EB.API Java** — [de-workflows.md](references/de-workflows.md) §12.
+- **Repair causes (`Customer id not present`, `STOP-...`)** — [de-workflows.md](references/de-workflows.md) §13.
+- **What to package / test for a new document** — [de-workflows.md](references/de-workflows.md) §14, §15.
+- **TELLER denominations (withdrawals use DENOMINATION/UNIT)** — [de-code-patterns.md](references/de-code-patterns.md) §9.

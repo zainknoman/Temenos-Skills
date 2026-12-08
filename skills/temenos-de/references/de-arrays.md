@@ -130,6 +130,19 @@ Viewing HANDOFF contents: enquiry `DE.HANDOFF.DETS` → select by DELIVERY.REF.
 | 23 | `customer2Language` | `customer2Record<ST.Customer.Customer.EbCusLanguage>` |
 | 24 | `chargeAmountLcy` | `getRNew(TT.Contract.Teller.TeChrgAmtLocal)` formatted |
 | 25 | `newCustomerBalance` | `getRNew(TT.Contract.Teller.TeNewCustBal)` formatted |
+| 26–27 | _(unused)_ | |
+| 28 | `docCode` | event mapping `<Pkg>HDrDocCode` (side 1) / `<Pkg>HCrDocCode` (side 2) |
+| 29 | `userRef` | event mapping `<Pkg>HDrUserRef` / `<Pkg>HCrUserRef` |
+| 30 | `paramCode` | event mapping `<Pkg>HDrParamCode` / `<Pkg>HCrParamCode` |
+
+**Customer position.** DE needs a customer on every header: the TT `DE.MAPPING` normally maps one
+customer position (e.g. `5.9`) to `CUSTOMER`. Till-to-till and internal-account transactions have
+no customer, so the header goes to Repair with `ERROR - Customer id not present`. Fill that position
+with a configured default customer (bank or branch own customer, kept in a parameter record) when
+the transaction has none. That customer needs a PRINT DE.ADDRESS.
+
+**Company / language defaults.** When a side has no customer, positions 18/19 and 22/23 are blank.
+Default company to `txnCompany` (pos 21) and language to `EB.SystemTables.getLngg()`.
 
 ---
 
@@ -168,7 +181,7 @@ EB.SystemTables.setRNew(FT.Contract.FundsTransfer.DeliveryOutref, deliveryRef)
 
 ## Amount Strip Pattern
 
-T24 amounts carry a 3-character currency prefix (e.g., `IQD1234567.89`):
+T24 amounts carry a 3-character currency prefix (e.g., `USD1234567.89`):
 
 ```jBC
 rawAmount = EB.SystemTables.getRNew(FT.Contract.FundsTransfer.AmountDebited)

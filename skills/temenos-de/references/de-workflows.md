@@ -2,36 +2,35 @@
 
 ## 1. T24 DE Configuration Sequence
 
-To enable DE for a new document type, configure these applications in order:
+For one new document type on a **custom (interface) carrier**, configure:
 
 ```
-DE.ADDRESS  →  DE.PRODUCT  →  DE.FORMAT  →  DE.MAPPING
-                                               ↓
-                                    <PKG>.DE.EVENT.MAPPING
-                                    (links txn type → DE.MAPPING key)
+DE.MESSAGE <MsgType>                      variables of the message
+  → DE.MAPPING <MsgType>.<App>.1          HANDOFF positions → variables (map 5.n → CUSTOMER!)
+  → DE.FORMAT.XML <MsgType>.1.1.<LANG>    one per language (e.g. GB, AR)
+  → DE.PRODUCT <Company>.<MsgType>.ALL    CARRIER.ADDR.NO = <CARRIER>.1, LANGUAGE, FORMAT 1
+  → <PKG>.DE.EVENT.MAPPING <txn code>     txn code → DE.MAPPING key + categories + doc code
+  → VERSION / VERSION.CONTROL             handoff routine attached as auth routine (see §3a)
 ```
 
-### DE.ADDRESS
-Defines where a message goes:
-- `DESCRIPTION` — free text label
-- `DELIVERY.TYPE` — e.g., `PRINT`, `EMAIL`, `SMS`, `SEC.MSG`
-- `PRINT.CARRIER` — for print-type: subroutine called to deliver (e.g., `<PKG>.DE.PRINT.INTERFACE`)
-- `EMAIL.ADDRESS` / `SMS.ADDRESS` — for non-print carriers
+Shared once per carrier (not per document):
 
-### DE.PRODUCT
-Links format + carrier:
-- `DE.FORMAT` — the formatting template record id
-- `DE.ADDRESS` — the address record id
-- `DELIVERY.CLASS` — `OB` (outbound) or `IB` (inbound)
+```
+DE.CARRIER <CARRIER>        ADDRESS = PRINT, FORMAT.MODULE = XML, CARRIER.MODULE = GENERIC,
+                            INTERFACE = <IF>
+DE.INTERFACE <IF>           OUT.IF.ROUTINE = <PKG>.DE.PRINT.INTERFACE
+EB.API <PKG>.DE.PRINT.INTERFACE / <PKG>.<CLIENT>.CLIENT (Java, see §12)
+BATCH + TSA.SERVICE BNK/<CARRIER>.OUT, TSA.WORKLOAD.PROFILE   (see §10)
+<PKG>.GATEWAY.PARAM <CARRIER>  credentials + URLs
+```
 
-### DE.FORMAT
-Defines the message template/formatter.
-
-### DE.MAPPING
-The record ID used as `MapKey` in `DE.API.ApplicationHandoff`:
-- `MAP.DESCRIPTION` — description
-- `DE.PRODUCT` — linked product
-- `DELIVERY.CLASS` — `OB` or `IB`
+Notes:
+- The carrier is **not** chosen on DE.ADDRESS. DE.PRODUCT `CARRIER.ADDR.NO` (`<CARRIER>.1`) selects
+  the DE.CARRIER record; the carrier's ADDRESS type (`PRINT`) means the customer's auto-created
+  `PRINT.1` DE.ADDRESS is used, so no new DE.ADDRESS record is needed for normal customers.
+- Format records are `DE.FORMAT.XML` because the carrier's FORMAT.MODULE is `XML`;
+  `DE.FORMAT.PRINT` is only for physical-printer carriers.
+- DE.MESSAGE.GROUP / DE.CUSTOMER.PREFERENCES are optional - see §11.
 
 ---
 
@@ -72,7 +71,24 @@ IF INDEX(DrCategory, debitAccountCategory, 1) THEN
     ;* populate Array.5 and call ApplicationHandoff
 END
 ```
-`DrCategory` can be a space-delimited list of valid categories.
+`DrCategory` holds the categories for that mapping (one per sub-value).
+
+> **Category matching:** `INDEX(categoryList, accountCategory, 1)` is a *substring* test - category
+> `1001` also matches inside `10001`, and a blank list never matches. Prefer the exact test below
+> (the field is sub-valued, one category per sub-value; blank = all categories):
+>
+> ```jBC
+> categoryOk = @FALSE
+> IF DrCategory EQ '' THEN
+>     categoryOk = @TRUE
+> END ELSE
+>     LOCATE debitAccountCategory IN DrCategory<1,1,1> SETTING catPos THEN categoryOk = @TRUE
+> END
+> IF categoryOk THEN ...
+> ```
+>
+> Till (cash) internal accounts carry category **10001** - include it on the till side of TELLER
+> mappings or no DE.O.HEADER is created.
 
 ---
 
@@ -93,7 +109,10 @@ For each DR/CR mapping key:
         ↓
 VKey = DE message reference (stored in DeliveryOutref)
         ↓
-DE framework fires <PKG>.DE.PRINT.INTERFACE (the carrier)
+DE.O.HEADER created (UNFORMATTED); ID queued on F.<CARRIER>.OUT.LIST
+        ↓
+Service BNK/<CARRIER>.OUT (DE.OUTWARD) formats with DE.FORMAT.XML and calls
+DE.INTERFACE OUT.IF.ROUTINE = <PKG>.DE.PRINT.INTERFACE (the carrier)
         ↓
 <PKG>.DE.PRINT.INTERFACE:
   1. Read <PKG>.GATEWAY.PARAM 'DOCUPILOT' for credentials
@@ -104,6 +123,38 @@ DE framework fires <PKG>.DE.PRINT.INTERFACE (the carrier)
   6. Log request/response
   7. Write audit to <PKG>.DE.DOCU.RESPONSE
 ```
+
+---
+
+## 3a. Wiring the Handoff Routine (TELLER and other VERSION-driven apps)
+
+The handoff routine runs as a **VERSION.CONTROL authorisation routine**:
+- `VERSION.CONTROL TELLER` (all TELLER versions) or `VERSION.CONTROL TELLER,<VERSION>` (one version):
+  `AUTH.RTN` = `<PKG>.DE.TT.DETAILS` (EB.API record must exist).
+- The VERSION.CONTROL routines only run for a VERSION whose **`EXC.INC.RTN = YES`**. A version with
+  `EXC.INC.RTN` blank/NO silently skips them — the most common reason for "DE never fires".
+
+**DE not firing — checklist**
+1. The transaction went through a VERSION with `EXC.INC.RTN = YES`, and was **authorised**.
+2. VERSION.CONTROL holds the handoff as auth routine; the routine is compiled and has an EB.API record.
+3. `<PKG>.DE.EVENT.MAPPING` has a record for the txn code (`TeTransactionCode` / `TransactionType`).
+4. The account category of that side is in the mapping's category list (till cash = `10001`).
+5. The DE.MAPPING key in the event mapping exists (`<MsgType>.<App>.1`).
+6. Then look at `DE.O.HEADER` (via the record's delivery reference or the handoff log).
+
+**Shared transaction codes.** The event mapping is keyed by transaction code, so two documents that
+use the same TELLER code (e.g. two versions posting the same code) cannot both be produced. Options:
+1. Key by version with fallback (small code change, codes stay shared):
+   ```jBC
+   versionName = EB.SystemTables.getPgmVersion()          ;* ',MY.VERSION'
+   mappingRecord = <PKG>.LocalDevelopments.<Pkg>DeEventMapping.Read(txnCode:versionName, mapErr)
+   IF mappingRecord EQ '' THEN
+       mappingRecord = <PKG>.LocalDevelopments.<Pkg>DeEventMapping.Read(txnCode, mapErr)
+   END
+   ```
+   (check the @ID length/type in the FIELDS routine allows `<code>,<VERSION>`).
+2. Split by account category if the two documents differ by account type.
+3. Create separate transaction codes (cleanest reporting; needs TELLER.TRANSACTION setup).
 
 ---
 
@@ -186,6 +237,7 @@ Understanding the three lifecycle stages helps troubleshoot DE issues:
 | `BNK/EMAIL.OUT` | `DE.OUTWARD` | `DE.FORMAT.XML` |
 | `BNK/SMS.OUT` | `DE.OUTWARD` | `DE.FORMAT.XML` |
 | `BNK/SECUREMSG.OUT` | `DE.OUTWARD` | `DE.FORMAT.XML` |
+| `BNK/<CARRIER>.OUT` | `DE.OUTWARD` | `DE.FORMAT.XML` (custom GENERIC carrier — see §10) |
 
 `DE.OUTWARD` flow: read `DE.CARRIER` → determine FORMAT.MODULE → read format record → format advice → write to formatted queue → update DE.O.HEADER to `FORMATTED`.
 
@@ -352,3 +404,89 @@ public method <pkg>DeAaDetails (INOUT handOffRecord string, OUT errorMsg string)
     jBC: <PKG>.DE.AA.DETAILS
 }
 ```
+
+---
+
+## 10. Custom Carrier Outward Service
+
+A GENERIC carrier gets its own outward service; `BNK/PRINT.OUT` does not process it.
+
+- `BATCH BNK/<CARRIER>.OUT` — job `DE.OUTWARD` (data = carrier as required by the release).
+- `TSA.SERVICE BNK/<CARRIER>.OUT` — `SERVICE.CONTROL = START` (or AUTO), `WORK.PROFILE` = the workload profile, `USER` = a valid T24 user.
+- `TSA.WORKLOAD.PROFILE <CARRIER>` — `AGENTS.REQUIRED` (1 is enough for low volume).
+- An agent must be running (`TSA.STATUS`); the service selects `F.<CARRIER>.OUT.LIST`.
+
+Effect on `DE.O.HEADER`: UNFORMATTED → (service runs) → FORMATTED/ACK when the carrier routine
+returns no error; carrier returns `STOP-<text>` → header to **Repair** with that text.
+
+---
+
+## 11. DE.MESSAGE.GROUP and DE.CUSTOMER.PREFERENCES (optional)
+
+- `DE.MESSAGE.GROUP` — one record per *group*, not per transaction code. `MESSAGE.APP` is a
+  multi-value list of `<MsgType>.<App>` entries: `900.FT`, `812.TT`, `910.ALL`, `950.ACN1`.
+- `DE.CUSTOMER.PREFERENCES` — uses a message group to **generate DE.PRODUCT records** (customer
+  preferences / alerts).
+- DE routing itself reads **DE.PRODUCT**. If the DE.PRODUCT records for the message types are created
+  directly (e.g. `<Company>.<MsgType>.ALL`), no message-group entry is needed for routing. Add the
+  `<MsgType>.<App>` values to the group only when preferences must generate products for them.
+
+---
+
+## 12. Java Client for the Carrier
+
+- Build the client jar and place it in `$TAFJ_HOME/ext` (restart the app server / TSA agents).
+- Check the class resolves: `tShow -j <java.package>.<Class>` → shows the jar path.
+- `EB.API <PKG>.<CLIENT>.CLIENT`: `SOURCE.TYPE = Java`, `JAVA.PACKAGE`, `JAVA.CLASS`, `JAVA.METHOD`
+  (see §6). Call with `CALLJ` and handle `ON ERROR` (codes in §6).
+- Keep URLs and credentials in `<PKG>.GATEWAY.PARAM`, not in the jar; mask them in logs and screenshots.
+
+---
+
+## 13. Troubleshooting (custom carrier)
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| No DE.O.HEADER at all | Handoff not run (§3a checklist), no event-mapping record, or category not in list | Fix VERSION `EXC.INC.RTN`/VERSION.CONTROL, add mapping/category (till = 10001) |
+| Header in Repair: `ERROR - Customer id not present` | DE.MAPPING maps a position to `CUSTOMER` and it is empty (till-to-till, internal-account postings) | Pass a default customer (bank/branch own customer from a parameter record) in that position when the transaction has none; it needs a PRINT DE.ADDRESS (auto-created with the CUSTOMER) |
+| Header stays UNFORMATTED | `BNK/<CARRIER>.OUT` not started / no agent | Start the service; check TSA.STATUS |
+| Header in Repair with `STOP-...` | Carrier routine returned an error (external token/API failure, licence, network) | Read the response/audit table; fix the external side; resubmit the header |
+| Wrong language / company on the document | No customer on that side → blank language/company | Default company = transaction `CO.CODE`, language = `EB.SystemTables.getLngg()` |
+| Document amounts/denominations 0 for withdrawals | Routine reads `DR.DENOM/DR.UNIT` only | Use `DENOMINATION/UNIT` when all `DR.UNIT` are 0 (de-code-patterns.md §9) |
+
+---
+
+## 14. Deployment Checklist (package / saved list)
+
+Shared, once per carrier:
+- Local tables: `EB.DEV.HELPER`, `PGM.FILE`, `FILE.CONTROL`, `STANDARD.SELECTION` for
+  `<PKG>.DE.EVENT.MAPPING`, `<PKG>.GATEWAY.PARAM`, `<PKG>.DE.DOCU.RESPONSE`
+- `TSA.WORKLOAD.PROFILE <CARRIER>`, `BATCH BNK/<CARRIER>.OUT`, `TSA.SERVICE BNK/<CARRIER>.OUT`
+- `EB.API` for the carrier routine, the Java client and each handoff routine
+- `VERSION.CONTROL <APP>` (auth routine), `DE.INTERFACE <IF>`, `DE.CARRIER <CARRIER>`
+- `DE.MESSAGE.GROUP` / `DE.CUSTOMER.PREFERENCES` only if used (§11)
+- Parameter record `<PKG>.GATEWAY.PARAM <CARRIER>` (environment-specific values — set per environment)
+- Code: routines, component, and the Java jar (deployed separately to `$TAFJ_HOME/ext`)
+
+Per document type:
+- `VERSION <APP>,<VERSION>` (with `EXC.INC.RTN = YES`)
+- `<PKG>.DE.EVENT.MAPPING <txn code>`
+- `DE.MESSAGE <MsgType>`, `DE.MAPPING <MsgType>.<App>.1`
+- `DE.FORMAT.XML <MsgType>.1.1.<LANG>` for every language
+- `DE.PRODUCT <Company>.<MsgType>.ALL` (one per company that issues the document)
+
+Company-specific records (DE.PRODUCT, parameter records) must be recreated or re-keyed for each
+company and environment; check record IDs that contain a company code before promoting.
+
+---
+
+## 15. Test Checklist (per document)
+
+1. Call the document data REST endpoint with a known transaction ID — HTTP 200, all fields filled.
+2. Input and authorise a transaction through the document's VERSION.
+3. `DE.O.HEADER` created: message type, mapping key `<MsgType>.<App>.n`, carrier `<CARRIER>.1`,
+   company, language, customer, disposition.
+4. Run/observe `BNK/<CARRIER>.OUT`; header moves to FORMATTED/ACK (or Repair with the reason).
+5. Response/audit table holds the request and response for the delivery reference.
+6. `DE.O.HISTORY` holds the sent message; the generated document matches the field mapping.
+7. Repeat for each language, each company, and each side (DR/CR) that can trigger the document.

@@ -29,7 +29,7 @@ Common system table accessors used in all handoff routines.
 | `FT.Contract.FundsTransfer.TotalChargeAmount` | Total charges (CCY-prefixed) |
 | `FT.Contract.FundsTransfer.CoCode` | Company code |
 | `FT.Contract.FundsTransfer.DeptCode` | Department code |
-| `FT.Contract.FundsTransfer.DateTime` | Transaction datetime (`YYYYMMDDHHMMSS`) |
+| `FT.Contract.FundsTransfer.DateTime` | Audit date/time, multi-value; `<1,1>` = `YYMMDDHHMM` |
 | `FT.Contract.FundsTransfer.LocalRef` | Multi-value local reference field |
 | `FT.Contract.FundsTransfer.DeliveryOutref` | DE delivery output reference (multi-value) |
 | `FT.Contract.FundsTransfer.DebitValueDate` | Debit value date |
@@ -52,15 +52,17 @@ Common system table accessors used in all handoff routines.
 | `TT.Contract.Teller.TeAmountLocalTwo` | LCY amount on account 2 |
 | `TT.Contract.Teller.TeChrgAmtLocal` | Charge amount in LCY |
 | `TT.Contract.Teller.TeNewCustBal` | New customer balance |
-| `TT.Contract.Teller.TeDrDenom` | Denomination (DR side) |
-| `TT.Contract.Teller.TeDrUnit` | Units (DR side) |
+| `TT.Contract.Teller.TeDrDenom` | Denominations of cash **received** (deposits, transfers in) |
+| `TT.Contract.Teller.TeDrUnit` | Units per `TeDrDenom`; all `0` on withdrawals |
+| `TT.Contract.Teller.TeDenomination` | Denominations of cash **paid out** (withdrawals) |
+| `TT.Contract.Teller.TeUnit` | Units per `TeDenomination` |
 | `TT.Contract.Teller.TeExposureDateOne` | Exposure date for account 1 |
 | `TT.Contract.Teller.TeExposureDateTwo` | Exposure date for account 2 |
 | `TT.Contract.Teller.TeNarrativeOne` | Narrative for account 1 |
 | `TT.Contract.Teller.TeNarrativeTwo` | Narrative for account 2 |
 | `TT.Contract.Teller.TeDeptCode` | Department code |
 | `TT.Contract.Teller.TeCoCode` | Company code |
-| `TT.Contract.Teller.TeDateTime` | DateTime (`YYYYMMDDHHMMSS`) |
+| `TT.Contract.Teller.TeDateTime` | Audit date/time, multi-value; `<1,1>` = `YYMMDDHHMM` |
 
 ### AC.AccountOpening.Account — key field equates
 `$USING AC.AccountOpening` | T24 app: `ACCOUNT` | INSERTS prefix: `AC.`
@@ -146,7 +148,7 @@ Aliases: strip leading `AA.`, camelCase (e.g. `AA.AD.MATURITY.DATE` → `AdMatur
 | `BF.ConBalanceUpdates.EBContractBalances.Customer` | 22 | Customer ID |
 | `BF.ConBalanceUpdates.EBContractBalances.OnlineActualBal` | 70 | Online actual balance |
 | `BF.ConBalanceUpdates.EBContractBalances.WorkingBalance` | 72 | Working balance |
-| `BF.ConBalanceUpdates.EBContractBalances.DateTime` | _(sys)_ | DateTime (`YYYYMMDDHHMMSS`) |
+| `BF.ConBalanceUpdates.EBContractBalances.DateTime` | _(sys)_ | DateTime (`YYMMDDHHMM`) |
 
 Read: `BF.ConBalanceUpdates.EBContractBalances.Read(id, err)` — falls back to `.ReadHis(id:';1', err)` for closed accounts.
 
@@ -210,8 +212,8 @@ Read: `BF.ConBalanceUpdates.EBContractBalances.Read(id, err)` — falls back to 
 | `DE.BIC` | SWIFT BIC directory; used to validate `DE.ADDRESS.DELIVERY.ADDRESS` |
 | `DE.BIC.PARAMETER` | Parameter for BIC validation (field VALIDATE.BIC) |
 | `DE.INTERFACE` | Interface routing definition; links external SWIFT/email gateway to DE |
-| `DE.CUSTOMER.PREFERENCES` | IB customer alert preferences; auto-creates DE.PRODUCT records |
-| `DE.MESSAGE.GROUP` | Groups message types for DE.CUSTOMER.PREFERENCES |
+| `DE.CUSTOMER.PREFERENCES` | Customer delivery/alert preferences per message group; **generates DE.PRODUCT records** |
+| `DE.MESSAGE.GROUP` | One record per group (STATEMENT, ALERT…); `MESSAGE.APP` multi-value `<MsgType>.<App>` e.g. `900.FT`, `910.ALL`, `950.ACN1`. Only needed when DE.CUSTOMER.PREFERENCES generates products — routing reads DE.PRODUCT (de-workflows.md §11) |
 | `EB.TRANSFORM` | XSLT stylesheet record for XML carrier; ID = `DE.<FORMAT.XML ID>.<CARRIER>` |
 | `FT.TXN.TYPE.CONDITION` | FT transaction type config; must have `DR.ADVICE.REQD=Y` and `CR.ADVICE.REQD=Y` |
 | `CATEGORY` | Account category codes (validated in event mapping) |
@@ -251,7 +253,7 @@ DE.MAPPING ID components: APP component is first 2 chars of what's passed to APP
 #### DE.PRODUCT — ID Format and Search Order
 
 **ID**: `<COMPANY.CODE>[.C-<CustNo>|.A-<AcctNo>].<MsgType>.<App>`
-- Examples: `GB0010001.900.FT`, `GB0010001.C-111204.900.FT`, `GB0010001.A-15377.950.ALL`
+- Examples: `GB0010001.900.FT`, `GB0010001.C-111204.900.FT`, `GB0010001.A-15377.950.ALL`, `GB0010001.812.ALL` (message 812 from any application, e.g. TT)
 - `MsgType` = DE.MESSAGE ID or `ALL`; `App` = two-char app code + optional sub-product, or `ALL`
 
 **Search order** (most specific wins):
@@ -292,6 +294,7 @@ DE.MAPPING ID components: APP component is first 2 chars of what's passed to APP
 | `FORMAT.MODULE` | `PRINT` → DE.FORMAT.PRINT; `SWIFT` → DE.FORMAT.SWIFT; `XML` → DE.FORMAT.XML |
 | `CARRIER.MODULE` | `PRINT` = physical printer; `SWIFT` = default SWIFT queue; `GENERIC` = via Interface |
 | `INTERFACE` | ID of record in DE.INTERFACE (used when CARRIER.MODULE=GENERIC) |
+| `ADDRESS` | Address type used to find DE.ADDRESS (`PRINT` → the customer's auto-created `PRINT.1`) |
 | `OUT.IF.ROUTINE` | Routine invoked after formatting to transport the message |
 
 #### DE.FORMAT.PRINT — Key Fields

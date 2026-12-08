@@ -34,7 +34,7 @@ T24 Transaction AUTHORISE
 [Layer 2] T24 DE Framework
   - DE.MESSAGE + DE.MAPPING → map variables
   - DE.PRODUCT + DE.ADDRESS → decide carrier and address
-  - BNK/PRINT.OUT service → DE.OUTWARD → DE.FORMAT.PRINT
+  - BNK/<CARRIER>.OUT service → DE.OUTWARD → DE.FORMAT.XML → DE.INTERFACE OUT.IF.ROUTINE
         │
         ▼  (T24 DE Formatting + Carrier Stage)
 [Layer 3] Carrier — <PKG>.DE.PRINT.INTERFACE
@@ -45,7 +45,7 @@ T24 Transaction AUTHORISE
   - Logs to <PKG>.DE.DOCU.RESPONSE audit table
         │
         ▼
-[REST Endpoint] Document Data FUNCTION (<PKG>.GET.ACCxx.* / <PKG>.GET.ISSxx.*)
+[REST Endpoint] Document Data FUNCTION (<PKG>.GET.<DOC><NN>.*)
   - Docupilot calls the REST endpoint with the transaction ID
   - Reads live or history T24 record
   - Returns typed outRecord to Docupilot for PDF generation
@@ -66,20 +66,20 @@ Supporting files:
 
 The `temenos-de` skill is installed at:
 ```
-C:\Users\Lenovo\.claude\skills\temenos-de\
+~/.claude/skills/temenos-de/
 ```
 
 ### Installation
 
 If not already installed, copy `temenos-de.skill` to your Claude Code skills directory:
-1. Copy `temenos-de.skill` from this project root to `C:\Users\Lenovo\.claude\skills\`.
+1. Copy `temenos-de.skill` from this project root to `~/.claude/skills/`.
 2. Claude Code will auto-discover it.
 
 ### Triggering the Skill
 
 The skill activates automatically when you mention any of:
 - `DE handoff`, `ApplicationHandoff`, `Array.5`, `DE.API`
-- `DE.MAPPING`, `<PKG>.DE.`, `<PKG>.GET.ACC`, `<PKG>.GET.ISS`
+- `DE.MAPPING`, `<PKG>.DE.`, `<PKG>.GET.`
 - `Docupilot`, `DE event mapping`, `delivery engine`
 - `print interface`, `DE outward`, `DE inward`, `document routine`
 
@@ -128,7 +128,7 @@ Structure follows the **FT template** (use `de-code-patterns.md` from the skill)
 - `$USING` the relevant T24 packages
 - Read `<PKG>.DE.EVENT.MAPPING` by the transaction type code
 - Loop over DR and CR mapping keys
-- Apply category filter: `IF INDEX(DrCategory, debitAccountCategory, 1) THEN`
+- Apply category filter (exact match with `LOCATE`; see `de-workflows.md` §2)
 - Populate `Array.5` — positions 1–30 (see `de-arrays.md` for exact mapping)
 - Call `DE.API.ApplicationHandoff(Rec1..Rec9, MapKey, VKey, ErrorMsg)`
 - Append `VKey` to `DeliveryOutref` multi-value field
@@ -140,14 +140,14 @@ Structure follows the **FT template** (use `de-code-patterns.md` from the skill)
 In `<PKG>.LocalDevelopments.component`, add:
 
 ```
-private method cbiDe<App>Details () {
+private method <pkg>De<App>Details () {
     jBC: <PKG>.DE.<APP>.DETAILS
 }
 ```
 
 For AA:
 ```
-public method cbiDeAaDetails (INOUT handOffRecord string, OUT errorMsg string) {
+public method <pkg>DeAaDetails (INOUT handOffRecord string, OUT errorMsg string) {
     jBC: <PKG>.DE.AA.DETAILS
 }
 ```
@@ -165,7 +165,7 @@ Document FUNCTIONs are REST endpoints called by Docupilot to fetch document data
 ### Step 1 — Name the file
 
 Convention: `<PKG>.GET.<CATEGORY><NN>.<DESCRIPTIVE>.b`
-- Examples: `<PKG>.GET.ACC12.USDINWARD.b`, `<PKG>.GET.ISS06.CHQREQ.b`
+- Examples: `<PKG>.GET.ADV01.CREDITADVICE.b`, `<PKG>.GET.SLP02.CASHWITHDRAW.b`
 
 ### Step 2 — Write the FUNCTION
 
@@ -181,7 +181,7 @@ FUNCTION <PKG>.GET.<CATEGORY><NN>.<DESCRIPTIVE>(transactionId)
     
     ; Initialisation guard
     IF <PKG>.LocalDevelopments.getinitialised() NE 'Y' THEN
-        <PKG>.LocalDevelopments.initialiseDigiArena()
+        <PKG>.LocalDevelopments.initialise<Component>()
     END
     
     ; Read live record; fall back to history
@@ -236,7 +236,7 @@ The `@ID` is the transaction type code. For FT, this is the value of `FT.Contrac
 | Field | Notes |
 |-------|-------|
 | `DR.DE.MAPPING` | Multi-value list of DE.MAPPING record IDs for the debit advice (e.g., `900.FT.1`) |
-| `DR.CATEGORY` | Sub-value per mapping: space-delimited account category codes that must match the debit account; blank = all categories |
+| `DR.CATEGORY` | Sub-values per mapping: account categories that must match the debit account (till cash = 10001) |
 | `DR.DOC.CODE` | Sub-value: Docupilot document code sent in the payload |
 | `DR.USER.REF` | Sub-value: user reference label |
 | `DR.PARAM.CODE` | Sub-value: parameter code sent to Docupilot |
@@ -251,7 +251,9 @@ IF INDEX(DrCategory, debitAccountCategory, 1) THEN
     ; fire DE for this mapping key
 END
 ```
-`DrCategory` is the space-delimited string from `<PKG>.H.DR.CATEGORY`. If blank, DE fires for all categories.
+`DrCategory` is the category list for that mapping (`<PKG>.H.DR.CATEGORY`, one category per sub-value).
+With `INDEX` a blank list never fires and `1001` also matches `10001` - see the exact-match
+`LOCATE` pattern in `references/de-workflows.md` §2.
 
 ---
 
@@ -283,7 +285,7 @@ Key fields: `MESSAGE.STATUS` (NORMAL/HOLD/DELETE), `CARRIER.ADDR.NO` (e.g. `PRIN
 
 Physical delivery address per customer. **`PRINT.1`** record is auto-created when a CUSTOMER record is authorised (cannot be edited). `SWIFT.1` must be created manually.
 
-For custom carrier: set `PRINT.CARRIER = <PKG>.DE.PRINT.INTERFACE` in the address record.
+For a custom carrier nothing is set on DE.ADDRESS: DE.PRODUCT `CARRIER.ADDR.NO = <CARRIER>.1` → `DE.CARRIER <CARRIER>` (GENERIC, INTERFACE `<IF>`) → `DE.INTERFACE <IF>` OUT.IF.ROUTINE = `<PKG>.DE.PRINT.INTERFACE`. Formats are `DE.FORMAT.XML`. See `references/de-workflows.md` §1, §10.
 
 ### 5. DE.FORMAT.PRINT
 
@@ -310,7 +312,10 @@ Application Format component is passed by the application to APPLICATION.HANDOFF
 | MSG.DISPOSITION = REPAIR after formatting | DE.FORMAT.PRINT record missing or wrong ID | Create/correct DE.FORMAT.PRINT record; resubmit |
 | No advice generated at all | `DR.ADVICE.REQD` / `CR.ADVICE.REQD` not set to `Y` | Open `FT.TXN.TYPE.CONDITION` for the transaction type and set both fields to `Y` |
 | Wrong DE.PRODUCT selected | More-specific record missing | Create account/customer-level DE.PRODUCT or check search order |
-| Docupilot not called | DE.PRODUCT CARRIER.ADDR.NO not pointing to <PKG>.DE.PRINT.INTERFACE address | Check DE.ADDRESS `PRINT.CARRIER` field |
+| External service not called | Header UNFORMATTED (service `BNK/<CARRIER>.OUT` stopped) or DE.PRODUCT `CARRIER.ADDR.NO` not `<CARRIER>.1` | Start the service; check DE.PRODUCT → DE.CARRIER → DE.INTERFACE chain |
+| No header for a TELLER transaction | VERSION `EXC.INC.RTN` not YES, no event-mapping record, or till category `10001` missing | See `de-workflows.md` §3a |
+| REPAIR `Customer id not present` | No customer in the position DE.MAPPING maps to CUSTOMER | Default a configured bank/branch customer (de-arrays.md, TT) |
+| REPAIR `STOP-...` | External API / token / licence failure returned by the carrier | Fix external side, then resubmit |
 
 ### Resubmitting a repair
 
@@ -344,8 +349,8 @@ Application Format component is passed by the application to APPLICATION.HANDOFF
 | `<PKG>.DE.DOCU.RESPONSE.b` | Audit log table template definition |
 | `<PKG>.DE.DOCU.RESPONSE.FIELDS.b` | Audit log field definitions |
 | `<PKG>.GATEWAY.PARAM.b` | Gateway credentials table |
-| `<PKG>.GET.ACC12.USDINWARD.b` | Example document FUNCTION (ACC12) |
-| `<PKG>.GET.ACC14.INWARD.b` | Example document FUNCTION (ACC14) |
+| `<PKG>.GET.<DOC><NN>.<NAME>.b` | Document data FUNCTIONs (one per document) |
+| `<PKG>.GET.TT.DENOM.ROWS.b` | Shared helper: TELLER denomination rows (see de-code-patterns.md §9) |
 | `<PKG>.LocalDevelopments.component` | Component registration for all methods/endpoints |
 
 ### Skill Reference Files
